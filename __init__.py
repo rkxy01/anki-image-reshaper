@@ -1,6 +1,5 @@
 import os
 import json
-import re
 from aqt import mw, gui_hooks
 from aqt.editor import Editor, EditorWebView
 from aqt.qt import *
@@ -21,7 +20,11 @@ def load_config():
             return json.load(f)
     return {}
 
-config = load_config()
+# Try to use Anki's Config Manager, fallback to local file if not available (e.g. testing)
+if mw and hasattr(mw, 'addonManager'):
+    config = mw.addonManager.getConfig(__name__) or load_config()
+else:
+    config = load_config()
 
 STRATEGIES = config.get("strategies", {
     "Standard": {"max_width": 500, "alignment": "center"}
@@ -30,20 +33,20 @@ DECK_DEFAULTS = config.get("deck_defaults", {})
 DEFAULT_STRATEGY = config.get("default_strategy", "Standard")
 RESIZE_ON_PASTE = config.get("resize_on_paste", True)
 
-# Track current strategy for each editor instance
+# Track current strategy per editor instance
 editor_strategies = {}
 
 # ============================================================
-# Image Resizing via HTML/CSS (using BeautifulSoup)
-# For manual "Apply" button and automated paste handling
+# Image resizing via HTML/CSS using BeautifulSoup
+# For manual "Apply" button and auto-paste processing
 # ============================================================
 
 def build_style_string(max_width, min_width, alignment):
     """
-    Builds the CSS style string based on the given parameters.
+    Builds a CSS style string based on the specified parameters.
     
     If both max_width and min_width are None (Full Width mode),
-    returns an empty string to clear existing styles and restore original size.
+    returns an empty string to clear existing styles and revert to original size.
     """
     # Full Width mode: no size constraints, clear existing styles
     if max_width is None and min_width is None:
@@ -51,14 +54,10 @@ def build_style_string(max_width, min_width, alignment):
     
     styles = []
     styles.append("display: block")
-    styles.append("height: auto")
+    # height: auto is usually handled by the browser when using width attribute,
+    # so we omit explicit declaration (matching user preference)
     
-    if max_width is not None:
-        styles.append(f"max-width: {max_width}px")
-    if min_width is not None:
-        styles.append(f"min-width: {min_width}px")
-        if max_width == min_width:
-            styles.append(f"width: {min_width}px")
+    # Remove CSS max-width/min-width and control via img tag attributes
     
     if alignment == "center":
         styles.append("margin-left: auto")
@@ -109,7 +108,7 @@ def update_img_style(img_tag, style_string, clear_size=False):
 
 def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     """
-    Applies styles to all <img> tags in the given HTML string.
+    Applies styles to all <img> tags in the specified HTML string.
     """
     if not BS4_AVAILABLE:
         return html
@@ -125,8 +124,20 @@ def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     for img in imgs:
         if img.get('class') and 'icon' in img.get('class', []):
             continue
+        
+        # Avoid conflicts by removing existing width/height attributes
+        if 'width' in img.attrs:
+            del img['width']
+        if 'height' in img.attrs:
+            del img['height']
+            
+        # Apply styles (alignment etc.)
         update_img_style(img, style_string)
-    
+        
+        # Specify size with width attribute instead of CSS
+        if max_width is not None:
+            img['width'] = str(max_width)
+            
     return str(soup)
 
 def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tooltip: bool = True):
@@ -164,7 +175,7 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tool
     
     if '<img' not in field_html.lower():
         if show_tooltip:
-            tooltip("No images in this field.")
+            tooltip("No images found in this field.")
         return False
     
     max_w = strat.get("max_width")
@@ -190,17 +201,17 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tool
     return True
 
 # ============================================================
-# Automatic Resizing on Paste/Drop
+# Auto-resize on paste / drag & drop
 # ============================================================
 
 def get_current_strategy_for_editor(editor_web_view: EditorWebView):
-    """Retrieves the current strategy for the editor."""
+    """Get the current strategy for the editor."""
     editor = editor_web_view.editor
     strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     return STRATEGIES.get(strategy_name)
 
 def contains_image(mime: QMimeData) -> bool:
-    """Checks if the MIME data contains an image."""
+    """Check if mime data contains an image."""
     if mime.hasImage() and mime.imageData() is not None:
         return True
     if mime.hasUrls():
@@ -221,7 +232,7 @@ def on_editor_will_process_mime(
 ) -> QMimeData:
     """
     Hook called just before paste/drop is processed.
-    Schedules a CSS update to resize images non-destructively.
+    Schedules a CSS update to non-destructively resize images.
     """
     if not RESIZE_ON_PASTE:
         return mime
@@ -238,7 +249,7 @@ def on_editor_will_process_mime(
     strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     
     def apply_css_after_paste():
-        """Applies CSS styles after the paste is completed and field is synced."""
+        """Applies CSS styles after paste is complete and field is synced."""
         def do_apply():
             if editor.note is None:
                 return
@@ -264,14 +275,15 @@ def on_editor_will_process_mime(
                     editor.note.flush()
                 editor.loadNoteKeepingFocus()
         
-        # Save first (to sync WebView to Note), then apply CSS
+        # Save first to sync WebView to Note, then apply CSS
         editor.saveNow(do_apply)
     
-    # Use a small delay to ensure paste operation finishes first
-    QTimer.singleShot(200, apply_css_after_paste)
+    # Increase delay to ensure large images are fully processed and inserted by Anki
+    # Previously 600ms, increased to 1200ms as it was insufficient for large files
+    QTimer.singleShot(1200, apply_css_after_paste)
     
-    # Note: We do NOT resize the actual image pixels here.
-    # This ensures we can revert to "Full Width" later by just removing the CSS.
+    # Note: We do not resize the actual image pixels here.
+    # This allows reverting to "Full Width" simply by removing CSS.
     
     return mime
 
@@ -280,19 +292,19 @@ def on_editor_will_process_mime(
 # ============================================================
 
 def on_editor_init(editor: Editor):
-    """Initializes strategy tracking for the editor."""
+    """Initialize strategy tracking for the editor."""
     current_strat = DEFAULT_STRATEGY
     editor_strategies[id(editor)] = current_strat
 
 def get_current_strategy_name(editor: Editor) -> str:
-    """Returns the name of the current strategy for the editor."""
+    """Returns the current strategy name for the editor."""
     return editor_strategies.get(id(editor), DEFAULT_STRATEGY)
 
 
 def on_strategy_action(editor: Editor, strategy_name: str):
     """
     Called when a strategy is selected from the menu.
-    Updates the tracked strategy but does NOT apply formatting immediately.
+    Updates the tracked strategy but does not apply formatting immediately.
     """
     editor_strategies[id(editor)] = strategy_name
     tooltip(f"Strategy set to '{strategy_name}'.")
@@ -311,7 +323,7 @@ def on_img_format_btn(editor: Editor):
 
 class StrategySelectionDialog(QDialog):
     """
-    Dialog for selecting a resizing strategy.
+    Dialog for selecting image resizing strategy.
     """
     def __init__(self, parent=None, strategies=None, current_strategy=None):
         super().__init__(parent)
@@ -323,7 +335,7 @@ class StrategySelectionDialog(QDialog):
     def initUI(self):
         layout = QVBoxLayout()
 
-        label = QLabel("Select a strategy:")
+        label = QLabel("Select Strategy:")
         layout.addWidget(label)
 
         self.list_widget = QListWidget()
@@ -364,21 +376,21 @@ def on_img_format_dropdown(editor: Editor):
         if new_strategy:
             on_strategy_action(editor, new_strategy)
 
-# Track last loaded note ID to prevent unwanted strategy resets
+# Track last loaded note ID to prevent unnecessary strategy resets
 editor_last_note_ids = {}
 
 def setup_editor_buttons_revised(buttons, editor):
-    """Adds image format related buttons to the editor toolbar."""
+    """Add image format related buttons to the editor toolbar."""
     
-    # We use a static label for the dropdown button
-    static_label = "Select Img Format"
+    # Use static label for dropdown button
+    static_label = "Img Format"
     
     def update_dropdown_tooltip():
         """Updates only the button tooltip (label remains static)."""
         current_strat = get_current_strategy_name(editor)
-        new_tip = f"Select image sizing strategy (Current: {current_strat})\nAutomatically applied on drag & drop"
+        new_tip = f"Select image size strategy (Current: {current_strat})\nAutomatically applied on drag & drop"
         
-        # Locate and update the button
+        # ボタンを見つけて更新
         found = False
         
         # 1. Search existing layouts
@@ -416,12 +428,12 @@ def setup_editor_buttons_revised(buttons, editor):
         icon=None,
         cmd="imgFormatDropdown",
         func=lambda e=editor: on_img_format_dropdown(e),
-        tip="Select image sizing strategy\nAutomatically applied on drag & drop",
+        tip="Select image size strategy\nAutomatically applied on drag & drop",
         label=static_label,
     )
     buttons.append(dropdown_btn)
     
-    # Format Application Button
+    # Format Apply Button
     fmt_btn = editor.addButton(
         icon=None,
         cmd="imgFormatApply",
@@ -444,10 +456,10 @@ def on_note_load(editor):
         last_nid = editor_last_note_ids.get(id(editor))
         current_nid = note.id
         
-        # Reset to default only if note ID changed (or if it's a new note 0 -> 0 case handled via check)
+        # Reset to default only if note ID changed (or if new note 0->0)
         should_reset = (last_nid != current_nid) or (current_nid == 0 and last_nid != 0)
         
-        # Also reset on initial load for this editor instance
+        # Also reset on first load of this editor instance
         if id(editor) not in editor_last_note_ids:
             should_reset = True
             
@@ -469,14 +481,13 @@ def on_note_load(editor):
     except Exception:
         pass
 
-# Register hooks
+# Register Hooks
 addHook("editor_did_init", on_editor_init)
 addHook("setupEditorButtons", setup_editor_buttons_revised)
 addHook("loadNote", on_note_load)
 
-# Register paste/drop processing hook
+# Register paste/drop processing hooks
 try:
     gui_hooks.editor_will_process_mime.append(on_editor_will_process_mime)
 except AttributeError:
     pass
-
