@@ -13,7 +13,6 @@ try:
 except ImportError:
     BS4_AVAILABLE = False
 
-# Load configuration
 config_path = os.path.join(os.path.dirname(__file__), "config.json")
 
 def load_config():
@@ -24,7 +23,6 @@ def load_config():
 
 config = load_config()
 
-# Configuration constants
 STRATEGIES = config.get("strategies", {
     "Standard": {"max_width": 500, "alignment": "center"}
 })
@@ -32,19 +30,19 @@ DECK_DEFAULTS = config.get("deck_defaults", {})
 DEFAULT_STRATEGY = config.get("default_strategy", "Standard")
 RESIZE_ON_PASTE = config.get("resize_on_paste", True)
 
-# Track the current strategy for each editor instance
+# Track current strategy for each editor instance
 editor_strategies = {}
 
 # ============================================================
-# Image Resizing via HTML Editing (using BeautifulSoup)
-# For manual "fmt" button
+# Image Resizing via HTML/CSS (using BeautifulSoup)
+# For manual "Apply" button and automated paste handling
 # ============================================================
 
 def build_style_string(max_width, min_width, alignment):
     """
-    Build a CSS style string based on the given parameters.
+    Builds the CSS style string based on the given parameters.
     
-    If max_width and min_width are both None (Full Width mode),
+    If both max_width and min_width are None (Full Width mode),
     returns an empty string to clear existing styles and restore original size.
     """
     # Full Width mode: no size constraints, clear existing styles
@@ -76,12 +74,12 @@ def build_style_string(max_width, min_width, alignment):
 
 def update_img_style(img_tag, style_string, clear_size=False):
     """
-    Update the style attribute of an img element.
+    Updates the style attribute of an img tag.
     
     Args:
         img_tag: BeautifulSoup img tag element
         style_string: New CSS style string to apply
-        clear_size: If True, remove all size-related properties (for Full Width mode)
+        clear_size: If True, removes size-related properties (for Full Width mode)
     """
     reshaper_props = ['display', 'height', 'max-width', 'min-width', 'width', 'margin-left', 'margin-right']
     
@@ -111,7 +109,7 @@ def update_img_style(img_tag, style_string, clear_size=False):
 
 def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     """
-    Apply styling to all <img> tags in the given HTML string.
+    Applies styles to all <img> tags in the given HTML string.
     """
     if not BS4_AVAILABLE:
         return html
@@ -133,7 +131,7 @@ def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
 
 def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tooltip: bool = True):
     """
-    Apply a strategy to all images in the current field.
+    Applies the strategy to all images in the current field.
     """
     if not BS4_AVAILABLE:
         if show_tooltip:
@@ -154,19 +152,19 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tool
     
     if current_field is None:
         if show_tooltip:
-            tooltip("Please select a field first.")
+            tooltip("Please select a field.")
         return False
     
     if current_note is None:
         if show_tooltip:
-            tooltip("No note is selected.")
+            tooltip("No note selected.")
         return False
     
     field_html = current_note.fields[current_field]
     
     if '<img' not in field_html.lower():
         if show_tooltip:
-            tooltip("No images found in this field.")
+            tooltip("No images in this field.")
         return False
     
     max_w = strat.get("max_width")
@@ -177,7 +175,7 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tool
     
     if new_html == field_html:
         if show_tooltip:
-            tooltip("No changes were made.")
+            tooltip("No changes made.")
         return False
     
     current_note.fields[current_field] = new_html
@@ -192,52 +190,17 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tool
     return True
 
 # ============================================================
-# Auto-resize on Paste/Drop (using QImage scaling)
-# Similar approach to ImageResizer addon
+# Automatic Resizing on Paste/Drop
 # ============================================================
 
 def get_current_strategy_for_editor(editor_web_view: EditorWebView):
-    """Get the current strategy for the editor."""
+    """Retrieves the current strategy for the editor."""
     editor = editor_web_view.editor
     strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     return STRATEGIES.get(strategy_name)
 
-def resize_qimage(img: QImage, max_width, min_width) -> QImage:
-    """
-    Resize a QImage based on max_width and min_width settings.
-    
-    Args:
-        img: QImage to resize
-        max_width: Maximum width in pixels
-        min_width: Minimum width in pixels (for fixed-size images)
-    
-    Returns:
-        Resized QImage
-    """
-    if img.isNull():
-        return img
-    
-    current_width = img.width()
-    target_width = None
-    
-    # Determine target width
-    if min_width is not None and min_width == max_width:
-        # Fixed size
-        target_width = min_width
-    elif max_width is not None and current_width > max_width:
-        # Scale down to max_width
-        target_width = max_width
-    elif min_width is not None and current_width < min_width:
-        # Scale up to min_width (if upscaling is desired)
-        target_width = min_width
-    
-    if target_width is not None and target_width != current_width:
-        return img.scaledToWidth(target_width, Qt.TransformationMode.SmoothTransformation)
-    
-    return img
-
 def contains_image(mime: QMimeData) -> bool:
-    """Check if the mime data contains an image."""
+    """Checks if the MIME data contains an image."""
     if mime.hasImage() and mime.imageData() is not None:
         return True
     if mime.hasUrls():
@@ -257,8 +220,8 @@ def on_editor_will_process_mime(
     drop_event: bool
 ) -> QMimeData:
     """
-    Hook called when paste/drop is about to be processed.
-    Resize the image in the mime data before Anki processes it.
+    Hook called just before paste/drop is processed.
+    Schedules a CSS update to resize images non-destructively.
     """
     if not RESIZE_ON_PASTE:
         return mime
@@ -266,43 +229,20 @@ def on_editor_will_process_mime(
     if not contains_image(mime):
         return mime
     
-    # Get the current strategy
     strat = get_current_strategy_for_editor(editor_web_view)
     if not strat:
         return mime
     
-    max_w = strat.get("max_width")
-    min_w = strat.get("min_width")
-    align = strat.get("alignment", "center")
-    
-    # Try to get image data
-    img = None
-    
-    if mime.hasImage() and mime.imageData() is not None:
-        img = QImage(mime.imageData())
-    elif mime.hasUrls():
-        for url in mime.urls():
-            url_str = url.toString()
-            if url_str.startswith("file://"):
-                # Local file
-                if os.name == 'nt':  # Windows
-                    file_path = url_str[8:]  # Remove "file:///"
-                else:
-                    file_path = url_str[7:]  # Remove "file://"
-                img = QImage(file_path)
-                if not img.isNull():
-                    break
-    
-    # Schedule CSS styling after paste completes
+    # Schedule CSS application after paste completes
     editor = editor_web_view.editor
     strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     
     def apply_css_after_paste():
-        """Apply CSS styling after paste is complete and fields are synced."""
+        """Applies CSS styles after the paste is completed and field is synced."""
         def do_apply():
             if editor.note is None:
                 return
-            # Apply to all fields that have images
+            # Apply to all fields containing images
             strat = STRATEGIES.get(strategy_name)
             if not strat:
                 return
@@ -312,6 +252,7 @@ def on_editor_will_process_mime(
             
             changed = False
             for i, field_html in enumerate(editor.note.fields):
+                # Simple check to avoid parsing fields without images
                 if '<img' in field_html.lower():
                     new_html = scale_images_in_html(field_html, max_w, min_w, align)
                     if new_html != field_html:
@@ -323,127 +264,219 @@ def on_editor_will_process_mime(
                     editor.note.flush()
                 editor.loadNoteKeepingFocus()
         
-        # First save the current field, then apply CSS
+        # Save first (to sync WebView to Note), then apply CSS
         editor.saveNow(do_apply)
     
-    # Schedule after a delay to ensure paste completes
+    # Use a small delay to ensure paste operation finishes first
     QTimer.singleShot(200, apply_css_after_paste)
     
     # Note: We do NOT resize the actual image pixels here.
-    # This preserves the original image so users can switch to "Full Width" later.
-    # All sizing is done via CSS styles which can be changed.
+    # This ensures we can revert to "Full Width" later by just removing the CSS.
     
     return mime
-
-# ============================================================
-# UI Components
-# ============================================================
-
-class ReshaperUI(QWidget):
-    """
-    Custom widget containing strategy dropdown and format button.
-    """
-    
-    def __init__(self, editor):
-        super().__init__()
-        self.editor = editor
-        self.layout = QHBoxLayout()
-        self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(2)
-        self.setLayout(self.layout)
-
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-
-        # Strategy dropdown
-        self.combo = QComboBox()
-        self.combo.addItems(list(STRATEGIES.keys()))
-        self.combo.setToolTip("Select image reshaping strategy")
-        self.combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus) 
-        
-        current = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
-        self.combo.setCurrentText(current)
-        
-        self.combo.currentTextChanged.connect(self.on_combo_changed)
-        self.layout.addWidget(self.combo)
-
-        # Format button
-        self.btn = QPushButton("fmt")
-        self.btn.setToolTip("Apply formatting to images in the current field")
-        self.btn.setFixedWidth(40)
-        
-        self.btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn.clicked.connect(self.on_btn_clicked)
-        self.layout.addWidget(self.btn)
-
-    def on_combo_changed(self, text):
-        """Handle strategy dropdown change."""
-        self.editor.web.setFocus()
-        editor_strategies[id(self.editor)] = text
-
-    def on_btn_clicked(self):
-        """Handle format button click."""
-        strategy_name = self.combo.currentText()
-        apply_strategy_to_field(self.editor, strategy_name)
-
-    def update_for_deck(self):
-        """Update the selected strategy based on the current deck."""
-        try:
-            note = self.editor.note
-            if note:
-                did = note.model()['did']
-                deck = mw.col.decks.get(did)
-                if deck:
-                    deck_name = deck['name']
-                    default_strat = DECK_DEFAULTS.get(deck_name, DEFAULT_STRATEGY)
-                    if default_strat in STRATEGIES:
-                        if self.combo.currentText() != default_strat:
-                            self.combo.setCurrentText(default_strat)
-        except:
-            pass
 
 # ============================================================
 # Hook Handlers
 # ============================================================
 
 def on_editor_init(editor: Editor):
-    """Initialize strategy tracking for the editor."""
+    """Initializes strategy tracking for the editor."""
     current_strat = DEFAULT_STRATEGY
     editor_strategies[id(editor)] = current_strat
 
-def setup_editor_buttons_revised(buttons, editor):
-    """Add the ReshaperUI widget to the editor toolbar."""
-    ui = ReshaperUI(editor)
-    editor.reshaper_ui = ui
-    
-    layout = None
-    if hasattr(editor, "iconsBox") and editor.iconsBox:
-        layout = editor.iconsBox.layout()
-    elif hasattr(editor, "buttonLayout"):
-        layout = editor.buttonLayout
-    else:
-        if hasattr(editor, "widget"):
-             if editor.widget.layout():
-                 editor.widget.layout().insertWidget(0, ui)
-                 return buttons
+def get_current_strategy_name(editor: Editor) -> str:
+    """Returns the name of the current strategy for the editor."""
+    return editor_strategies.get(id(editor), DEFAULT_STRATEGY)
 
-    if layout:
-        layout.addWidget(ui)
+
+def on_strategy_action(editor: Editor, strategy_name: str):
+    """
+    Called when a strategy is selected from the menu.
+    Updates the tracked strategy but does NOT apply formatting immediately.
+    """
+    editor_strategies[id(editor)] = strategy_name
+    tooltip(f"Strategy set to '{strategy_name}'.")
+    # Update button label/tooltip if applicable
+    if hasattr(editor, 'reshaper_btn_update'):
+        editor.reshaper_btn_update()
+
+def on_img_format_btn(editor: Editor):
+    """Called when the format button is clicked. Applies the current strategy."""
+    strategy_name = get_current_strategy_name(editor)
+    apply_strategy_to_field(editor, strategy_name)
+
+# ============================================================
+# UI Components
+# ============================================================
+
+class StrategySelectionDialog(QDialog):
+    """
+    Dialog for selecting a resizing strategy.
+    """
+    def __init__(self, parent=None, strategies=None, current_strategy=None):
+        super().__init__(parent)
+        self.setWindowTitle("Select Image Format Strategy")
+        self.strategies = strategies or {}
+        self.selected_strategy = current_strategy
+        self.initUI()
+
+    def initUI(self):
+        layout = QVBoxLayout()
+
+        label = QLabel("Select a strategy:")
+        layout.addWidget(label)
+
+        self.list_widget = QListWidget()
+        for strategy in self.strategies.keys():
+            self.list_widget.addItem(strategy)
+        
+        # Select current strategy
+        if self.selected_strategy:
+            items = self.list_widget.findItems(self.selected_strategy, Qt.MatchFlag.MatchExactly)
+            if items:
+                self.list_widget.setCurrentItem(items[0])
+        
+        layout.addWidget(self.list_widget)
+
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        button_box.accepted.connect(self.accept)
+        button_box.rejected.connect(self.reject)
+        layout.addWidget(button_box)
+
+        self.setLayout(layout)
+
+    def accept(self):
+        selected_items = self.list_widget.selectedItems()
+        if selected_items:
+            self.selected_strategy = selected_items[0].text()
+        super().accept()
+
+def on_img_format_dropdown(editor: Editor):
+    """
+    Called when the dropdown (button) is clicked.
+    Opens the strategy selection dialog and updates settings.
+    """
+    current_strategy = get_current_strategy_name(editor)
+    
+    dialog = StrategySelectionDialog(editor.widget, STRATEGIES, current_strategy)
+    if dialog.exec():
+        new_strategy = dialog.selected_strategy
+        if new_strategy:
+            on_strategy_action(editor, new_strategy)
+
+# Track last loaded note ID to prevent unwanted strategy resets
+editor_last_note_ids = {}
+
+def setup_editor_buttons_revised(buttons, editor):
+    """Adds image format related buttons to the editor toolbar."""
+    
+    # We use a static label for the dropdown button
+    static_label = "Select Img Format"
+    
+    def update_dropdown_tooltip():
+        """Updates only the button tooltip (label remains static)."""
+        current_strat = get_current_strategy_name(editor)
+        new_tip = f"Select image sizing strategy (Current: {current_strat})\nAutomatically applied on drag & drop"
+        
+        # Locate and update the button
+        found = False
+        
+        # 1. Search existing layouts
+        layouts = []
+        if hasattr(editor, "iconsBox") and editor.iconsBox and editor.iconsBox.layout():
+            layouts.append(editor.iconsBox.layout())
+        if hasattr(editor, "buttonLayout") and editor.buttonLayout:
+            layouts.append(editor.buttonLayout)
+            
+        for layout in layouts:
+            for i in range(layout.count()):
+                item = layout.itemAt(i)
+                if not item: continue
+                widget = item.widget()
+                if widget and isinstance(widget, QAbstractButton):
+                    if widget.text() == static_label:
+                         widget.setToolTip(new_tip)
+                         found = True
+                         break
+            if found: break
+        
+        # 2. Search children (fallback)
+        if not found:
+            all_buttons = editor.widget.findChildren(QAbstractButton)
+            for btn in all_buttons:
+                if btn.text() == static_label:
+                    btn.setToolTip(new_tip)
+                    found = True
+                    break
+    
+    editor.reshaper_btn_update = update_dropdown_tooltip
+
+    # Strategy Selection Button
+    dropdown_btn = editor.addButton(
+        icon=None,
+        cmd="imgFormatDropdown",
+        func=lambda e=editor: on_img_format_dropdown(e),
+        tip="Select image sizing strategy\nAutomatically applied on drag & drop",
+        label=static_label,
+    )
+    buttons.append(dropdown_btn)
+    
+    # Format Application Button
+    fmt_btn = editor.addButton(
+        icon=None,
+        cmd="imgFormatApply",
+        func=lambda e=editor: on_img_format_btn(e),
+        tip="Apply current strategy to images in field",
+        label="Apply",
+    )
+    buttons.append(fmt_btn)
     
     return buttons
 
 def on_note_load(editor):
-    """Update the strategy dropdown when a note is loaded."""
-    if hasattr(editor, "reshaper_ui"):
-        editor.reshaper_ui.update_for_deck()
+    """Called when an editor note is loaded."""
+    try:
+        note = editor.note
+        if not note:
+            return
+            
+        # Do not reset strategy if reloading the same note
+        last_nid = editor_last_note_ids.get(id(editor))
+        current_nid = note.id
+        
+        # Reset to default only if note ID changed (or if it's a new note 0 -> 0 case handled via check)
+        should_reset = (last_nid != current_nid) or (current_nid == 0 and last_nid != 0)
+        
+        # Also reset on initial load for this editor instance
+        if id(editor) not in editor_last_note_ids:
+            should_reset = True
+            
+        if should_reset:
+            did = note.model()['did']
+            deck = mw.col.decks.get(did)
+            if deck:
+                deck_name = deck['name']
+                default_strat = DECK_DEFAULTS.get(deck_name, DEFAULT_STRATEGY)
+                if default_strat in STRATEGIES:
+                    editor_strategies[id(editor)] = default_strat
+        
+        editor_last_note_ids[id(editor)] = current_nid
+
+        # Ensure UI is updated
+        if hasattr(editor, 'reshaper_btn_update'):
+            editor.reshaper_btn_update()
+            
+    except Exception:
+        pass
 
 # Register hooks
 addHook("editor_did_init", on_editor_init)
 addHook("setupEditorButtons", setup_editor_buttons_revised)
 addHook("loadNote", on_note_load)
 
-# Register the paste/drop hook
+# Register paste/drop processing hook
 try:
     gui_hooks.editor_will_process_mime.append(on_editor_will_process_mime)
 except AttributeError:
-    # Hook might not exist in older Anki versions
     pass
+

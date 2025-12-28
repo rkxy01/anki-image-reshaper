@@ -1,42 +1,33 @@
 # Anki Image Reshaper
 
-A simple Anki addon that automatically reshapes and aligns images.
+**Anki Image Reshaper** is an add-on for the spaced repetition software [Anki](https://apps.ankiweb.net/). It automates image resizing and alignment within the Anki editor.
 
-## Features
+## Overview
 
-- **Auto-Formatting**: Automatically applies the selected strategy when images are pasted or dropped.
-- **Strategies**: Choose from multiple resizing strategies (e.g., Standard, Icon, Full Width).
-- **Deck Defaults**: Automatically switches strategy based on the current deck.
-- **Manual Control**: Select a strategy from the dropdown and apply it with the "fmt" button.
+Anki Image Reshaper applies CSS styles (such as `max-width` and `margin`) to images based on user-defined "Strategies". This allows for consistent control over displayed image size and position without altering the original image file's resolution.
 
-## How It Works
+Key features include:
 
-### Auto-Formatting on Paste/Drop
+*   **Automatic Formatting**: Automatically applies the selected strategy when images are pasted or dragged and dropped.
+*   **Strategy Switching**: Select from multiple resizing configurations like "Standard", "Icon", or "Full Width" via a dropdown menu.
+*   **Deck-Specific Defaults**: Automatically switches strategies based on the currently selected deck.
+*   **Manual Application**: Apply the current strategy to existing images in a field using the "Apply" button.
 
-When you paste or drop an image, the addon applies CSS styles (e.g., `max-width`, alignment) to the image after it is inserted. **The original image is preserved at full resolution**, so you can switch to "Full Width" later to restore the original size.
+## Mechanism
 
-### Manual Formatting with "fmt" Button
+This add-on operates on the Anki Editor (WebView) as follows:
 
-When you click the "fmt" button, the addon modifies the HTML of the current field using BeautifulSoup:
+### Non-Destructive CSS Application
 
-1. The field's HTML is parsed.
-2. All `<img>` tags are updated with CSS styles (e.g., `max-width`, `margin-left`).
-3. The modified HTML is saved back to the note.
-
-This applies CSS-based sizing, which preserves the original image resolution.
-
-## Dependencies
-
-- **BeautifulSoup4**: Usually bundled with Anki. If not available, install via:
-  ```bash
-  pip install beautifulsoup4
-  ```
+When an image is added to the editor or when the "Apply" button is clicked, the add-on adds CSS styles to the `<img>` tags.
+For example, it appends styles like `max-width: 500px; margin: 0 auto;` to limit the display width and center the image.
+Since the actual image data (pixel count) is not modified, you can easily restore the original display size by selecting the "Full Width" strategy.
 
 ## Configuration
 
-You can customize strategies in `config.json`.
+Settings are managed via the `config.json` file located in the add-on folder.
 
-### Example Config
+### Configuration Example
 
 ```json
 {
@@ -60,16 +51,18 @@ You can customize strategies in `config.json`.
 }
 ```
 
-- `strategies`: Define named resizing rules. `min_width` can be used alongside `max_width`. If `min_width` == `max_width`, the image is forced to that exact size.
-- `deck_defaults`: Map deck names to strategy names.
-- `default_strategy`: The fallback strategy if no deck default is found.
+*   **strategies**: Defines resizing rules.
+    *   `max_width`: Maximum display width (in pixels).
+    *   `min_width`: Minimum display width (in pixels).
+    *   `alignment`: Alignment (`center`, `left`, `right`).
+*   **deck_defaults**: Maps deck names to strategy names. The add-on automatically switches strategies when a specific deck is selected.
+*   **default_strategy**: The default strategy to use.
+*   **resize_on_paste**: Whether to automatically apply styles when pasting images (`true`/`false`).
 
-## Installation
+## Dependencies
 
-1. Copy the `anki-image-reshaper` folder to your Anki addons directory.
-2. Restart Anki.
+*   **BeautifulSoup4**: Used for HTML parsing. This is typically bundled with Anki standard distributions.
 
 ## License
 
-MIT
-
+GNU General Public License v3.0
