@@ -1,8 +1,8 @@
 import os
 import json
 import re
-from aqt import mw
-from aqt.editor import Editor
+from aqt import mw, gui_hooks
+from aqt.editor import Editor, EditorWebView
 from aqt.qt import *
 from aqt.utils import showInfo, tooltip
 from anki.hooks import addHook
@@ -37,19 +37,12 @@ editor_strategies = {}
 
 # ============================================================
 # Image Resizing via HTML Editing (using BeautifulSoup)
+# For manual "fmt" button
 # ============================================================
 
 def build_style_string(max_width, min_width, alignment):
     """
     Build a CSS style string based on the given parameters.
-    
-    Args:
-        max_width: Maximum width in pixels, or None to not set
-        min_width: Minimum width in pixels, or None to not set
-        alignment: Image alignment ("left", "center", or "right")
-    
-    Returns:
-        CSS style string
     """
     styles = []
     styles.append("display: block")
@@ -77,18 +70,11 @@ def build_style_string(max_width, min_width, alignment):
 def update_img_style(img_tag, style_string):
     """
     Update the style attribute of an img element.
-    Existing reshaper-related styles are replaced; other styles are preserved.
-    
-    Args:
-        img_tag: BeautifulSoup img tag element
-        style_string: New CSS style string to apply
     """
-    # Properties managed by this addon
     reshaper_props = ['display', 'height', 'max-width', 'min-width', 'width', 'margin-left', 'margin-right']
     
     existing_style = img_tag.get('style', '')
     
-    # Parse existing styles and filter out reshaper-managed properties
     if existing_style:
         parts = [p.strip() for p in existing_style.split(';') if p.strip()]
         filtered = []
@@ -108,15 +94,6 @@ def update_img_style(img_tag, style_string):
 def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     """
     Apply styling to all <img> tags in the given HTML string.
-    
-    Args:
-        html: HTML string to process
-        max_width: Maximum width in pixels, or None to not set
-        min_width: Minimum width in pixels, or None to not set
-        alignment: Image alignment ("left", "center", or "right")
-    
-    Returns:
-        Modified HTML string with styles applied to images
     """
     if not BS4_AVAILABLE:
         return html
@@ -130,53 +107,49 @@ def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     style_string = build_style_string(max_width, min_width, alignment)
     
     for img in imgs:
-        # Skip images with the "icon" class
         if img.get('class') and 'icon' in img.get('class', []):
             continue
         update_img_style(img, style_string)
     
     return str(soup)
 
-def apply_strategy_to_field(editor: Editor, strategy_name: str = None):
+def apply_strategy_to_field(editor: Editor, strategy_name: str = None, show_tooltip: bool = True):
     """
     Apply a strategy to all images in the current field.
-    
-    This function modifies the note's field HTML directly and saves the changes,
-    ensuring that the formatting persists after the note is saved.
-    
-    Args:
-        editor: Anki Editor instance
-        strategy_name: Name of the strategy to apply. If None, uses the current strategy.
     """
     if not BS4_AVAILABLE:
-        tooltip("BeautifulSoup is not installed. This feature is unavailable.")
-        return
+        if show_tooltip:
+            tooltip("BeautifulSoup is not installed. This feature is unavailable.")
+        return False
     
     if strategy_name is None:
         strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     
     strat = STRATEGIES.get(strategy_name)
     if not strat:
-        tooltip(f"Strategy '{strategy_name}' not found.")
-        return
+        if show_tooltip:
+            tooltip(f"Strategy '{strategy_name}' not found.")
+        return False
     
     current_field = editor.currentField
     current_note = editor.note
     
     if current_field is None:
-        tooltip("Please select a field first.")
-        return
+        if show_tooltip:
+            tooltip("Please select a field first.")
+        return False
     
     if current_note is None:
-        tooltip("No note is selected.")
-        return
+        if show_tooltip:
+            tooltip("No note is selected.")
+        return False
     
     field_html = current_note.fields[current_field]
     
-    # Check if the field contains any images
     if '<img' not in field_html.lower():
-        tooltip("No images found in this field.")
-        return
+        if show_tooltip:
+            tooltip("No images found in this field.")
+        return False
     
     max_w = strat.get("max_width")
     min_w = strat.get("min_width")
@@ -185,68 +158,139 @@ def apply_strategy_to_field(editor: Editor, strategy_name: str = None):
     new_html = scale_images_in_html(field_html, max_w, min_w, align)
     
     if new_html == field_html:
-        tooltip("No changes were made.")
-        return
+        if show_tooltip:
+            tooltip("No changes were made.")
+        return False
     
-    # Update the field
     current_note.fields[current_field] = new_html
     
-    # Save the note (if not in add mode)
     if not editor.addMode:
         current_note.flush()
     
-    # Refresh the editor
     editor.loadNoteKeepingFocus()
     
-    tooltip(f"Applied '{strategy_name}' style to images.")
+    if show_tooltip:
+        tooltip(f"Applied '{strategy_name}' style to images.")
+    return True
 
-def apply_strategy_to_all_fields(editor: Editor, strategy_name: str = None):
+# ============================================================
+# Auto-resize on Paste/Drop (using QImage scaling)
+# Similar approach to ImageResizer addon
+# ============================================================
+
+def get_current_strategy_for_editor(editor_web_view: EditorWebView):
+    """Get the current strategy for the editor."""
+    editor = editor_web_view.editor
+    strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
+    return STRATEGIES.get(strategy_name)
+
+def resize_qimage(img: QImage, max_width, min_width) -> QImage:
     """
-    Apply a strategy to all images in all fields of the current note.
+    Resize a QImage based on max_width and min_width settings.
     
     Args:
-        editor: Anki Editor instance
-        strategy_name: Name of the strategy to apply
+        img: QImage to resize
+        max_width: Maximum width in pixels
+        min_width: Minimum width in pixels (for fixed-size images)
+    
+    Returns:
+        Resized QImage
     """
-    if not BS4_AVAILABLE:
-        tooltip("BeautifulSoup is not installed. This feature is unavailable.")
-        return
+    if img.isNull():
+        return img
     
-    if strategy_name is None:
-        strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
+    current_width = img.width()
+    target_width = None
     
-    strat = STRATEGIES.get(strategy_name)
+    # Determine target width
+    if min_width is not None and min_width == max_width:
+        # Fixed size
+        target_width = min_width
+    elif max_width is not None and current_width > max_width:
+        # Scale down to max_width
+        target_width = max_width
+    elif min_width is not None and current_width < min_width:
+        # Scale up to min_width (if upscaling is desired)
+        target_width = min_width
+    
+    if target_width is not None and target_width != current_width:
+        return img.scaledToWidth(target_width, Qt.TransformationMode.SmoothTransformation)
+    
+    return img
+
+def contains_image(mime: QMimeData) -> bool:
+    """Check if the mime data contains an image."""
+    if mime.hasImage() and mime.imageData() is not None:
+        return True
+    if mime.hasUrls():
+        for url in mime.urls():
+            url_str = url.toString().lower()
+            if url_str.startswith("file://"):
+                for ext in ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tiff']:
+                    if url_str.endswith(ext):
+                        return True
+    return False
+
+def on_editor_will_process_mime(
+    mime: QMimeData, 
+    editor_web_view: EditorWebView, 
+    internal: bool, 
+    extended: bool, 
+    drop_event: bool
+) -> QMimeData:
+    """
+    Hook called when paste/drop is about to be processed.
+    Resize the image in the mime data before Anki processes it.
+    """
+    if not RESIZE_ON_PASTE:
+        return mime
+    
+    if not contains_image(mime):
+        return mime
+    
+    # Get the current strategy
+    strat = get_current_strategy_for_editor(editor_web_view)
     if not strat:
-        tooltip(f"Strategy '{strategy_name}' not found.")
-        return
-    
-    current_note = editor.note
-    
-    if current_note is None:
-        tooltip("No note is selected.")
-        return
+        return mime
     
     max_w = strat.get("max_width")
     min_w = strat.get("min_width")
-    align = strat.get("alignment", "center")
     
-    changed = False
-    for i, field_html in enumerate(current_note.fields):
-        if '<img' in field_html.lower():
-            new_html = scale_images_in_html(field_html, max_w, min_w, align)
-            if new_html != field_html:
-                current_note.fields[i] = new_html
-                changed = True
+    # If no size constraints, skip resizing
+    if max_w is None and min_w is None:
+        return mime
     
-    if not changed:
-        tooltip("No images found to format.")
-        return
+    # Try to get image data
+    img = None
     
-    if not editor.addMode:
-        current_note.flush()
+    if mime.hasImage() and mime.imageData() is not None:
+        img = QImage(mime.imageData())
+    elif mime.hasUrls():
+        for url in mime.urls():
+            url_str = url.toString()
+            if url_str.startswith("file://"):
+                # Local file
+                if os.name == 'nt':  # Windows
+                    file_path = url_str[8:]  # Remove "file:///"
+                else:
+                    file_path = url_str[7:]  # Remove "file://"
+                img = QImage(file_path)
+                if not img.isNull():
+                    break
     
-    editor.loadNoteKeepingFocus()
-    tooltip(f"Applied '{strategy_name}' style to all images.")
+    if img is None or img.isNull():
+        return mime
+    
+    # Resize the image
+    resized = resize_qimage(img, max_w, min_w)
+    
+    if resized.width() != img.width() or resized.height() != img.height():
+        # Create new mime data with resized image
+        new_mime = QMimeData()
+        new_mime.setImageData(resized)
+        return new_mime
+    
+    return mime
 
 # ============================================================
 # UI Components
@@ -255,7 +299,6 @@ def apply_strategy_to_all_fields(editor: Editor, strategy_name: str = None):
 class ReshaperUI(QWidget):
     """
     Custom widget containing strategy dropdown and format button.
-    Added to the Anki editor toolbar.
     """
     
     def __init__(self, editor):
@@ -266,7 +309,6 @@ class ReshaperUI(QWidget):
         self.layout.setSpacing(2)
         self.setLayout(self.layout)
 
-        # Prevent focus stealing from the editor
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         # Strategy dropdown
@@ -292,7 +334,6 @@ class ReshaperUI(QWidget):
 
     def on_combo_changed(self, text):
         """Handle strategy dropdown change."""
-        # Return focus to the editor
         self.editor.web.setFocus()
         editor_strategies[id(self.editor)] = text
 
@@ -356,3 +397,10 @@ def on_note_load(editor):
 addHook("editor_did_init", on_editor_init)
 addHook("setupEditorButtons", setup_editor_buttons_revised)
 addHook("loadNote", on_note_load)
+
+# Register the paste/drop hook
+try:
+    gui_hooks.editor_will_process_mime.append(on_editor_will_process_mime)
+except AttributeError:
+    # Hook might not exist in older Anki versions
+    pass

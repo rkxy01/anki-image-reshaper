@@ -4,19 +4,26 @@ A simple Anki addon that automatically reshapes and aligns images.
 
 ## Features
 
+- **Auto-Formatting**: Automatically applies the selected strategy when images are pasted or dropped.
 - **Strategies**: Choose from multiple resizing strategies (e.g., Standard, Icon, Full Width).
 - **Deck Defaults**: Automatically switches strategy based on the current deck.
-- **Manual Control**: Select a strategy from the dropdown in the editor and apply it to images with the "fmt" button.
+- **Manual Control**: Select a strategy from the dropdown and apply it with the "fmt" button.
 
 ## How It Works
 
-This addon modifies the HTML of note fields directly using BeautifulSoup. When you click the "fmt" button:
+### Auto-Formatting on Paste/Drop
 
-1. The current field's HTML is parsed.
+When you paste or drop an image, the addon intercepts the image data and resizes it **before** it is inserted into the field. This uses actual pixel resizing (similar to the ImageResizer addon), so the image file size is reduced.
+
+### Manual Formatting with "fmt" Button
+
+When you click the "fmt" button, the addon modifies the HTML of the current field using BeautifulSoup:
+
+1. The field's HTML is parsed.
 2. All `<img>` tags are updated with CSS styles (e.g., `max-width`, `margin-left`).
 3. The modified HTML is saved back to the note.
 
-This ensures that the formatting persists when the card is reviewed or synced.
+This applies CSS-based sizing, which preserves the original image resolution.
 
 ## Dependencies
 
