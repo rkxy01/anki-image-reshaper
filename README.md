@@ -13,7 +13,7 @@ A simple Anki addon that automatically reshapes and aligns images.
 
 ### Auto-Formatting on Paste/Drop
 
-When you paste or drop an image, the addon intercepts the image data and resizes it **before** it is inserted into the field. This uses actual pixel resizing (similar to the ImageResizer addon), so the image file size is reduced.
+When you paste or drop an image, the addon applies CSS styles (e.g., `max-width`, alignment) to the image after it is inserted. **The original image is preserved at full resolution**, so you can switch to "Full Width" later to restore the original size.
 
 ### Manual Formatting with "fmt" Button
 

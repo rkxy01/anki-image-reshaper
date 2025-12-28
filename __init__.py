@@ -43,7 +43,14 @@ editor_strategies = {}
 def build_style_string(max_width, min_width, alignment):
     """
     Build a CSS style string based on the given parameters.
+    
+    If max_width and min_width are both None (Full Width mode),
+    returns an empty string to clear existing styles and restore original size.
     """
+    # Full Width mode: no size constraints, clear existing styles
+    if max_width is None and min_width is None:
+        return ""
+    
     styles = []
     styles.append("display: block")
     styles.append("height: auto")
@@ -67,9 +74,14 @@ def build_style_string(max_width, min_width, alignment):
     
     return "; ".join(styles)
 
-def update_img_style(img_tag, style_string):
+def update_img_style(img_tag, style_string, clear_size=False):
     """
     Update the style attribute of an img element.
+    
+    Args:
+        img_tag: BeautifulSoup img tag element
+        style_string: New CSS style string to apply
+        clear_size: If True, remove all size-related properties (for Full Width mode)
     """
     reshaper_props = ['display', 'height', 'max-width', 'min-width', 'width', 'margin-left', 'margin-right']
     
@@ -83,13 +95,19 @@ def update_img_style(img_tag, style_string):
             if prop_name not in reshaper_props:
                 filtered.append(part)
         remaining = '; '.join(filtered)
-        if remaining and not remaining.endswith(';'):
-            remaining += '; '
-        new_style = remaining + style_string
+        if style_string:
+            if remaining and not remaining.endswith(';'):
+                remaining += '; '
+            new_style = remaining + style_string
+        else:
+            new_style = remaining
     else:
         new_style = style_string
     
-    img_tag['style'] = new_style
+    if new_style:
+        img_tag['style'] = new_style
+    elif 'style' in img_tag.attrs:
+        del img_tag['style']
 
 def scale_images_in_html(html: str, max_width, min_width, alignment) -> str:
     """
@@ -311,14 +329,9 @@ def on_editor_will_process_mime(
     # Schedule after a delay to ensure paste completes
     QTimer.singleShot(200, apply_css_after_paste)
     
-    # Resize image if needed
-    if img is not None and not img.isNull():
-        if max_w is not None or min_w is not None:
-            resized = resize_qimage(img, max_w, min_w)
-            if resized.width() != img.width() or resized.height() != img.height():
-                new_mime = QMimeData()
-                new_mime.setImageData(resized)
-                return new_mime
+    # Note: We do NOT resize the actual image pixels here.
+    # This preserves the original image so users can switch to "Full Width" later.
+    # All sizing is done via CSS styles which can be changed.
     
     return mime
 
