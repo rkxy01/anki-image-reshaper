@@ -1,0 +1,9 @@
+{
+    "name": "Anki Image Reshaper",
+    "package": "anki_image_reshaper",
+    "manifest_version": 2,
+    "user_files": [],
+    "author": "Antigravity",
+    "version": "0.1.0",
+    "description": "Automatically reshapes and aligns images pasted into Anki, or via a button."
+}
