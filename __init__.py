@@ -255,10 +255,7 @@ def on_editor_will_process_mime(
     
     max_w = strat.get("max_width")
     min_w = strat.get("min_width")
-    
-    # If no size constraints, skip resizing
-    if max_w is None and min_w is None:
-        return mime
+    align = strat.get("alignment", "center")
     
     # Try to get image data
     img = None
@@ -278,17 +275,50 @@ def on_editor_will_process_mime(
                 if not img.isNull():
                     break
     
-    if img is None or img.isNull():
-        return mime
+    # Schedule CSS styling after paste completes
+    editor = editor_web_view.editor
+    strategy_name = editor_strategies.get(id(editor), DEFAULT_STRATEGY)
     
-    # Resize the image
-    resized = resize_qimage(img, max_w, min_w)
+    def apply_css_after_paste():
+        """Apply CSS styling after paste is complete and fields are synced."""
+        def do_apply():
+            if editor.note is None:
+                return
+            # Apply to all fields that have images
+            strat = STRATEGIES.get(strategy_name)
+            if not strat:
+                return
+            max_w = strat.get("max_width")
+            min_w = strat.get("min_width")
+            align = strat.get("alignment", "center")
+            
+            changed = False
+            for i, field_html in enumerate(editor.note.fields):
+                if '<img' in field_html.lower():
+                    new_html = scale_images_in_html(field_html, max_w, min_w, align)
+                    if new_html != field_html:
+                        editor.note.fields[i] = new_html
+                        changed = True
+            
+            if changed:
+                if not editor.addMode:
+                    editor.note.flush()
+                editor.loadNoteKeepingFocus()
+        
+        # First save the current field, then apply CSS
+        editor.saveNow(do_apply)
     
-    if resized.width() != img.width() or resized.height() != img.height():
-        # Create new mime data with resized image
-        new_mime = QMimeData()
-        new_mime.setImageData(resized)
-        return new_mime
+    # Schedule after a delay to ensure paste completes
+    QTimer.singleShot(200, apply_css_after_paste)
+    
+    # Resize image if needed
+    if img is not None and not img.isNull():
+        if max_w is not None or min_w is not None:
+            resized = resize_qimage(img, max_w, min_w)
+            if resized.width() != img.width() or resized.height() != img.height():
+                new_mime = QMimeData()
+                new_mime.setImageData(resized)
+                return new_mime
     
     return mime
 
